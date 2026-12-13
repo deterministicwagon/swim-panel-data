@@ -2,7 +2,7 @@
 
 This repository builds a public schedule-data feed for an RP2350 LED frame. It does not contain the frame firmware. The source is the third-party, unofficial [ottrec export](https://data.ottrec.ca/export/latest.json), which extracts schedule data from City of Ottawa facility pages; it is not an official City repository or API.
 
-The reducer selects Brewer Pool and Arena, Minto Recreation Complex - Barrhaven, Richcraft Recreation Complex-Kanata, and Nepean Sportsplex by exact Ottawa facility URL slug and expected name. It emits explicit Saturday and Sunday dates in a rolling 14-day `America/Toronto` horizon. Activities whose normalized name contains the words `lane swim` are included, except names containing `reduced capacity`.
+The reducer selects Brewer Pool and Arena, Minto Recreation Complex - Barrhaven, Richcraft Recreation Complex-Kanata, and Nepean Sportsplex by exact Ottawa facility URL slug and expected name. For Richcraft only, the upstream name `Richcraft Recreation Complex - Kanata` is also accepted; the published name remains `Richcraft Recreation Complex-Kanata` for existing frame firmware. It emits explicit Saturday and Sunday dates in a rolling 14-day `America/Toronto` horizon. Activities whose normalized name contains the words `lane swim` are included, except names containing `reduced capacity`.
 
 ## Safety and interpretation
 

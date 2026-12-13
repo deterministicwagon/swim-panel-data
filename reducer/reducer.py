@@ -26,6 +26,11 @@ TARGET_FACILITIES = {
     "richcraft-recreation-complex-kanata": "Richcraft Recreation Complex-Kanata",
     "nepean-sportsplex": "Nepean Sportsplex",
 }
+# Only these exact upstream names are accepted in addition to the canonical
+# name for the corresponding URL slug. Published names remain canonical.
+FACILITY_NAME_ALIASES = {
+    "richcraft-recreation-complex-kanata": ("Richcraft Recreation Complex - Kanata",),
+}
 WEEKDAYS = {
     "monday": 0,
     "tuesday": 1,
@@ -395,7 +400,8 @@ def _validate_source(data: Any) -> tuple[
                 f"expected exactly one target facility {slug!r}; found {len(matches)}"
             )
         facility = matches[0]
-        if facility.get("name") != TARGET_FACILITIES[slug]:
+        if (facility.get("name") != TARGET_FACILITIES[slug]
+                and facility.get("name") not in FACILITY_NAME_ALIASES.get(slug, ())):
             raise SourceValidationError(
                 f"target facility {slug!r} has unexpected name {facility.get('name')!r}"
             )
@@ -493,7 +499,7 @@ def build_outputs(
         slug = _slug(facility["url"])
         output_by_slug[slug] = {
             "id": slug,
-            "name": facility["name"],
+            "name": TARGET_FACILITIES[slug],
             "scrapedAt": facility["scrapedAt"],
             "closures": [],
             "cancellations": [],

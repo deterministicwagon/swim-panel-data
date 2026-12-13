@@ -13,6 +13,7 @@ from reducer.reducer import (
     get_target_dates,
     write_outputs_atomic,
 )
+from reducer.race import check_published_feeds, main as race_main
 
 
 BASE_URL = "https://ottawa.ca/en/recreation-and-parks/facilities/place-listing/"
@@ -71,6 +72,62 @@ def facility(feed, slug="brewer-pool-and-arena"):
 class ReducerRegressionTests(unittest.TestCase):
     def build(self, data):
         return build_outputs(data, REF_DATE, GENERATED)
+
+    def test_richcraft_names_publish_canonical_identity_and_linked_notices(self):
+        slug = "richcraft-recreation-complex-kanata"
+        for name in ("Richcraft Recreation Complex-Kanata", "Richcraft Recreation Complex - Kanata"):
+            with self.subTest(name=name):
+                data = source_data()
+                richcraft = next(item for item in data["facility"] if item["url"].endswith(slug))
+                richcraft["name"] = name
+                richcraft["notificationsHtmlId"] = 42
+                data["html"] = [{"id": 42, "html": "<p>Please confirm details.</p>"}]
+                data["activity"] = [activity(facility=slug)]
+                feed, notices = self.build(data)
+                self.assertEqual(facility(feed, slug)["name"], "Richcraft Recreation Complex-Kanata")
+                self.assertTrue(facility(feed, slug)["schedules"])
+                self.assertTrue(notices["notices"])
+                self.assertEqual(notices["scheduleContentHash"], feed["contentHash"])
+                self.assertEqual(notices["sourceRevisionHash"], feed["source"]["revisionHash"])
+                check_published_feeds(feed, notices)
+
+    def test_richcraft_alias_does_not_weaken_facility_validation(self):
+        slug = "richcraft-recreation-complex-kanata"
+        for bad_name in ("Richcraft Recreation Complex - Barrhaven", "Brewer Pool and Arena", "Richcraft Recreation Complex-Kanata Annex"):
+            with self.subTest(name=bad_name):
+                data = source_data()
+                next(item for item in data["facility"] if item["url"].endswith(slug))["name"] = bad_name
+                with self.assertRaisesRegex(SourceValidationError, "unexpected name"):
+                    self.build(data)
+        data = source_data()
+        data["facility"][0]["name"] = "Richcraft Recreation Complex - Kanata"
+        with self.assertRaisesRegex(SourceValidationError, "unexpected name"):
+            self.build(data)
+        data = source_data()
+        next(item for item in data["facility"] if item["url"].endswith(slug))["url"] += "-annex"
+        with self.assertRaisesRegex(SourceValidationError, "expected exactly one target facility"):
+            self.build(data)
+
+    def test_race_only_feed_check_keeps_published_schedule_and_notices_unchanged(self):
+        data = source_data()
+        data["facility"][2]["name"] = "Richcraft Recreation Complex - Kanata"
+        data["activity"] = [activity(facility="richcraft-recreation-complex-kanata")]
+        feed, notices = self.build(data)
+        with tempfile.TemporaryDirectory() as directory:
+            schedule_path = Path(directory) / "schedule.json"
+            notices_path = Path(directory) / "notices.json"
+            schedule_bytes = json.dumps(feed, indent=2).encode()
+            notices_bytes = json.dumps(notices, indent=2).encode()
+            schedule_path.write_bytes(schedule_bytes)
+            notices_path.write_bytes(notices_bytes)
+            self.assertEqual(race_main(["feeds", "--schedule", str(schedule_path),
+                                        "--notices", str(notices_path)]), 0)
+            self.assertEqual(schedule_path.read_bytes(), schedule_bytes)
+            self.assertEqual(notices_path.read_bytes(), notices_bytes)
+            notices["scheduleContentHash"] = "0" * 64
+            notices_path.write_text(json.dumps(notices))
+            self.assertEqual(race_main(["feeds", "--schedule", str(schedule_path),
+                                        "--notices", str(notices_path)]), 1)
 
     def test_target_dates_are_explicit_weekends_in_rolling_14_days(self):
         self.assertEqual(
