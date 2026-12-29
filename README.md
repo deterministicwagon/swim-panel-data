@@ -6,7 +6,9 @@ The reducer selects Brewer Pool and Arena, Minto Recreation Complex - Barrhaven,
 
 ## Safety and interpretation
 
-The source is validated before either output is replaced. The reducer rejects a missing or malformed top-level structure, a missing or duplicated target facility, target scraper errors, target data more than two calendar days old, invalid target dates or times, missing session times, missing referenced HTML, and missing attribution. This means unavailable, invalid, or stale target data cannot be mistaken for a valid empty schedule or hidden behind a new generation timestamp. A structurally valid and fresh source with no matching sessions produces a valid feed with `sessionCount: 0`.
+The source is validated before either output is replaced. The reducer rejects a missing or malformed top-level structure, a missing or duplicated target facility, unrecognized target scraper errors, target data more than two calendar days old, invalid target dates or times, missing session times, missing referenced HTML, and missing attribution. This means unavailable, invalid, or stale target data cannot be mistaken for a valid empty schedule or hidden behind a new generation timestamp. A structurally valid and fresh source with no matching sessions produces a valid feed with `sessionCount: 0`.
+
+One narrowly handled scraper warning is a non-breaking-space-only time cell in the upstream Swim and aquafitness table. If the affected facility still has validated lane-swim entries for every displayed weekend date, the existing entries are marked uncertain with a linked notice; no missing time is inferred. If any displayed date has no entries, publication still fails rather than making an incomplete date look like a verified empty schedule on legacy frames.
 
 Output files are written through temporary files and atomically renamed. The Pages workflow downloads raw data into runner temporary storage, runs the offline tests, and uploads only `index.html`, `schedule.json`, and `notices.json`. A failed download, test, validation, or generation prevents deployment, leaving the last successfully published Pages deployment in place.
 

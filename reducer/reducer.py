@@ -368,8 +368,16 @@ def _rule_applies(rule: dict[str, Any], session: dict[str, Any]) -> bool:
     return True
 
 
+# The exact warning observed in the upstream swim table. Other scraper
+# errors still block publication; never infer a time from a blank cell.
+SWIM_BLANK_TIME_WARNING = (
+    'group "Drop-in schedule - Swim and aquafitness": warning: '
+    r'failed to parse blank time range "\u00a0" (this is probably a typo)'
+)
+
+
 def _validate_source(data: Any) -> tuple[
-    list[dict[str, Any]], list[dict[str, Any]], dict[Any, str], list[str]
+    list[dict[str, Any]], list[dict[str, Any]], dict[Any, str], list[str], set[str]
 ]:
     if not isinstance(data, dict):
         raise SourceValidationError("source root must be a JSON object")
@@ -413,10 +421,14 @@ def _validate_source(data: Any) -> tuple[
 
     facilities = [facilities_by_slug[slug][0] for slug in TARGET_FACILITIES]
     target_urls = {facility["url"] for facility in facilities}
+    incomplete_swim_slugs: set[str] = set()
     for index, error in enumerate(data["error"]):
         if not isinstance(error, dict):
             raise SourceValidationError(f"error[{index}] must be an object")
         if error.get("facilityUrl") in target_urls:
+            if error.get("error") == SWIM_BLANK_TIME_WARNING:
+                incomplete_swim_slugs.add(_slug(error["facilityUrl"]))
+                continue
             raise SourceValidationError(
                 f"ottrec reported an error for target facility {_slug(error['facilityUrl'])}"
             )
@@ -457,7 +469,7 @@ def _validate_source(data: Any) -> tuple[
         attribution.append(item["text"].strip())
     if not attribution:
         raise SourceValidationError("source attribution must not be empty")
-    return facilities, activities, html_map, attribution
+    return facilities, activities, html_map, attribution, incomplete_swim_slugs
 
 
 def build_outputs(
@@ -465,7 +477,7 @@ def build_outputs(
     ref_date: datetime | date,
     generated_at: datetime | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    facilities, activities, html_map, attribution = _validate_source(data)
+    facilities, activities, html_map, attribution, incomplete_swim_slugs = _validate_source(data)
     ref = ref_date.date() if isinstance(ref_date, datetime) else ref_date
     for facility in facilities:
         slug = _slug(facility["url"])
@@ -686,6 +698,32 @@ def build_outputs(
         )
         output["warnings"] = sorted(set(output["warnings"]))
 
+    for slug in sorted(incomplete_swim_slugs):
+        output = output_by_slug[slug]
+        covered = {session["date"] for session in output["schedules"]}
+        if any(day.isoformat() not in covered for day in target_dates):
+            # The legacy panel says NO SWIMS for empty dates; it cannot
+            # distinguish missing source information from verified absence.
+            raise SourceValidationError(
+                f"target facility {slug} has incomplete swim data and an empty weekend date"
+            )
+        message = (
+            "The upstream swim table contains an unreadable blank time. "
+            "Listed sessions may be incomplete; check the City's schedule."
+        )
+        warning_id = _notice_id(slug, "uncertainty", message)
+        all_notice_details[warning_id] = {
+            "id": warning_id,
+            "facilityId": slug,
+            "type": "uncertainty",
+            "sourceType": "upstream_scraper",
+            "text": message,
+        }
+        output["warnings"] = sorted(set(output["warnings"] + [warning_id]))
+        for session in output["schedules"]:
+            session["status"] = "uncertain"
+            session["warnings"] = sorted(set(session["warnings"] + [warning_id]))
+
     output_facilities = [output_by_slug[slug] for slug in TARGET_FACILITIES]
     session_count = sum(len(item["schedules"]) for item in output_facilities)
     uncertain_count = sum(
@@ -703,6 +741,8 @@ def build_outputs(
         ),
         "attribution": attribution,
     }
+    if incomplete_swim_slugs:
+        relevant_source["incompleteSwimFacilities"] = sorted(incomplete_swim_slugs)
     scraped_values = sorted(facility["scrapedAt"] for facility in facilities)
     stable_payload: dict[str, Any] = {
         "version": 2,

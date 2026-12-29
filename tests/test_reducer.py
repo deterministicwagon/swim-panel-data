@@ -354,5 +354,59 @@ class ReducerRegressionTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).glob(".*.json.*")), [])
 
 
+class IncompleteSwimTableTests(unittest.TestCase):
+    SLUG = "richcraft-recreation-complex-kanata"
+
+    def setUp(self):
+        self.data = source_data()
+        self.data["activity"] = [
+            activity(facility=slug, weekday=weekday)
+            for slug in TARGET_FACILITIES
+            for weekday in ("Saturday", "Sunday")
+        ]
+        self.error = {
+            "facilityUrl": BASE_URL + self.SLUG,
+            "error": (
+                'group "Drop-in schedule - Swim and aquafitness": warning: '
+                r'failed to parse blank time range "\u00a0" (this is probably a typo)'
+            ),
+        }
+
+    def test_listed_times_retained_with_one_notice_and_other_pools_unchanged(self):
+        clean, _ = build_outputs(self.data, REF_DATE, GENERATED)
+        self.data["error"] = [self.error, self.error.copy()]
+        partial, notices = build_outputs(self.data, REF_DATE, GENERATED)
+        self.assertEqual(partial["validity"]["sessionCount"], clean["validity"]["sessionCount"])
+        self.assertEqual(partial["source"]["freshness"], clean["source"]["freshness"])
+        self.assertNotEqual(partial["source"]["revisionHash"], clean["source"]["revisionHash"])
+        self.assertEqual(notices["scheduleContentHash"], partial["contentHash"])
+        self.assertEqual(notices["sourceRevisionHash"], partial["source"]["revisionHash"])
+        self.assertEqual(len(notices["notices"]), 1)
+        warning = notices["notices"][0]
+        self.assertEqual(warning["facilityId"], self.SLUG)
+        for before, after in zip(clean["facilities"], partial["facilities"]):
+            if after["id"] != self.SLUG:
+                self.assertEqual(before, after)
+                continue
+            self.assertEqual(after["warnings"], [warning["id"]])
+            for original, session in zip(before["schedules"], after["schedules"]):
+                self.assertEqual(session, {**original, "status": "uncertain", "warnings": [warning["id"]]})
+        self.data["error"] = []
+        self.assertEqual(build_outputs(self.data, REF_DATE, GENERATED)[0], clean)
+
+    def test_empty_weekend_date_blocks_incomplete_publication(self):
+        self.data["error"] = [self.error]
+        self.data["activity"] = [
+            a for a in self.data["activity"]
+            if not (a["facilityUrl"] == BASE_URL + self.SLUG and a["weekday"] == "Sunday")
+        ]
+        with self.assertRaisesRegex(SourceValidationError, "empty weekend date"):
+            build_outputs(self.data, REF_DATE, GENERATED)
+
+    def test_unknown_error_in_same_facility_still_blocks(self):
+        self.data["error"] = [self.error, {**self.error, "error": "unexpected structure"}]
+        with self.assertRaisesRegex(SourceValidationError, "reported an error"):
+            build_outputs(self.data, REF_DATE, GENERATED)
+
 if __name__ == "__main__":
     unittest.main()
